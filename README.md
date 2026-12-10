@@ -15,8 +15,8 @@ input, app state or balances. Testnet only: never use it for real funds.
 > the upstream `stellar-confidential` 0.8.0 Testnet token,
 > `CA642WUED6PACAQGVKSXND3DRSXGR7DP2L7TRHZORPWEPNRVGGN4L4ED`, deployed at ledger
 > 5,371,973. The backfill reads every ledger since that deployment from Stellar's
-> public data lake; it uses no discovery service and no key. The repository
-> exists; the workflows run only once it is public.
+> public data lake; it uses no discovery service and no key. The archive has
+> been live since 2026-12-10 and the collector runs every hour.
 
 ## Layout
 
@@ -50,7 +50,7 @@ input, app state or balances. Testnet only: never use it for real funds.
   - `push-review` has `contents: write` and installs nothing. It checks the
     handoff again and pushes it to `backfill/<run id>` only.
 
-`site/` and `state/` are created by the one-time backfill. Until they exist, the
+`site/` and `state/` were created by the one-time backfill. Without them the
 collector stops without publishing anything.
 
 ## Before the first run
