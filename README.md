@@ -16,7 +16,9 @@ input, app state or balances. Testnet only: never use it for real funds.
 > `CA642WUED6PACAQGVKSXND3DRSXGR7DP2L7TRHZORPWEPNRVGGN4L4ED`, deployed at ledger
 > 5,371,973. The backfill reads every ledger since that deployment from Stellar's
 > public data lake; it uses no discovery service and no key. The archive has
-> been live since 2026-12-10 and the collector runs every hour.
+> been live since 2026-12-10. **The collector is paused:** the Collect workflow
+> is disabled and the archive stops at ledger 6,177,311. Resuming needs one
+> repair run (see the runbook) and the workflow enabled again.
 
 ## Layout
 
