@@ -1,0 +1,133 @@
+# One-time backfill and prolonged-outage repair for the public Testnet event archive.
+# Dispatched by hand on main only; see the runbook in README.md. No secret is involved.
+#
+# Two jobs, each on a fresh runner:
+#   generate     read-only: installs the pinned dependencies (decoder included), reads
+#                every ledger of the range from the public data lake (streamed and
+#                discarded), checks the result against RPC, builds the generation and
+#                hands on its derived files only.
+#   push-review  contents:write, no project dependencies: verifies the handoff, stages
+#                it with retention, and pushes only backfill/<run id>. It never deploys;
+#                devmik reviews and merges, then the collect workflow gates and
+#                publishes the merged tree.
+#
+# Every job has the collector's guard (pinned repository id, public, refs/heads/main;
+# GitHub compares that ref case-insensitively, so each job's second step checks it
+# exactly before any checkout). The `archive` concurrency group serializes this with
+# the collector.
+name: Backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "backfill the archive from its deployment, or repair an archive that fell behind RPC's window"
+        type: choice
+        options:
+          - backfill
+          - repair
+        default: backfill
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.repository_id == '1490874966' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      handoff: ${{ steps.pack.outputs.handoff }}
+      scanned: ${{ steps.generate.outputs.scanned }}
+    steps:
+      - name: Refuse to run unless the repository is public
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: test "$PRIVATE" = "false"
+
+      - name: Refuse to run except on main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "refs/heads/main" && test "$DEFAULT_BRANCH" = "main"
+
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pinned dependencies
+        run: npm ci --omit=dev --ignore-scripts
+
+      - name: Scan the data lake, then build and check the generation
+        id: generate
+        env:
+          MODE: ${{ inputs.mode }}
+        run: node scripts/cli.ts "$MODE"
+
+      - name: Pack the data-only handoff
+        id: pack
+        env:
+          MODE: ${{ inputs.mode }}
+        run: node scripts/handoff.mjs pack out
+
+      - name: Upload the handoff for push-review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generation
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  push-review:
+    needs: generate
+    if: github.repository_id == '1490874966' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse to run unless the repository is public
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: test "$PRIVATE" = "false"
+
+      - name: Refuse to run except on main
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "refs/heads/main" && test "$DEFAULT_BRANCH" = "main"
+
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the handoff
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: generation
+          path: ${{ runner.temp }}/handoff
+
+      - name: Verify the handoff and stage it
+        env:
+          EXPECTED_DIGEST: ${{ needs.generate.outputs.handoff }}
+          HANDOFF: ${{ runner.temp }}/handoff
+          MODE: ${{ inputs.mode }}
+        run: node scripts/handoff.mjs stage "$HANDOFF" .
+
+      - name: Push the review branch
+        env:
+          SCANNED: ${{ needs.generate.outputs.scanned }}
+          TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: node scripts/handoff.mjs review .
